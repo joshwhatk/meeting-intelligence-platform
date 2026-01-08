@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
-from app.api import health, meetings
+from app.api import health, meetings, audio
 from app.models.database import init_db, close_db
 
 # Configure logging
@@ -62,6 +62,7 @@ app.add_middleware(
 # Include routers
 app.include_router(health.router)
 app.include_router(meetings.router)
+app.include_router(audio.router)
 
 
 @app.get("/")
