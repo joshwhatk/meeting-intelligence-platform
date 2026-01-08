@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.connection_manager import manager
+from app.services.vad import vad_processor
 from app.models.database import get_db
 from app.models.schemas import Meeting
 
@@ -39,6 +40,7 @@ async def audio_websocket(meeting_id: str, websocket: WebSocket):
     # In production, you might want to validate before accepting
 
     await manager.connect(meeting_id, websocket)
+    vad_processor.initialize_meeting(meeting_id)
     logger.info(f"WebSocket connection established for meeting {meeting_id}")
 
     try:
@@ -55,31 +57,43 @@ async def audio_websocket(meeting_id: str, websocket: WebSocket):
                 # Receive binary audio data
                 audio_data = await websocket.receive_bytes()
 
-                # Add to buffer
+                # Add to connection manager buffer
                 manager.add_audio_chunk(meeting_id, audio_data)
+
+                # Process through VAD to get complete chunks
+                complete_chunks = await vad_processor.process_chunk(meeting_id, audio_data)
+
+                # If we have complete chunks ready, they will be transcribed in Step 6
+                if complete_chunks:
+                    logger.info(
+                        f"Meeting {meeting_id}: {len(complete_chunks)} audio chunk(s) ready for transcription"
+                    )
+                    # TODO: In Step 6, send chunks to transcription service
+                    # For now, just log that they're ready
 
                 # Log every 10th chunk to avoid log spam
                 metadata = manager.get_metadata(meeting_id)
                 chunk_count = metadata.get("chunk_count", 0)
 
                 if chunk_count % 10 == 0:
-                    buffer_size = manager.get_buffer_size(meeting_id)
+                    vad_stats = vad_processor.get_statistics(meeting_id)
                     logger.info(
-                        f"Meeting {meeting_id}: Received {chunk_count} chunks, "
-                        f"buffer size: {buffer_size / 1024:.2f} KB"
+                        f"Meeting {meeting_id}: Received {chunk_count} network chunks, "
+                        f"VAD processed {vad_stats.get('chunk_count', 0)} complete chunks, "
+                        f"buffer: {vad_stats.get('current_buffer_duration', 0):.1f}s"
                     )
 
                 # Send acknowledgment back to client
                 # This helps client detect connection issues
                 if chunk_count % 5 == 0:
+                    vad_stats = vad_processor.get_statistics(meeting_id)
                     await websocket.send_json({
                         "type": "chunk_received",
                         "chunk_count": chunk_count,
-                        "buffer_size": manager.get_buffer_size(meeting_id)
+                        "buffer_size": manager.get_buffer_size(meeting_id),
+                        "vad_chunks_ready": vad_stats.get("chunk_count", 0),
+                        "vad_buffer_duration": round(vad_stats.get("current_buffer_duration", 0), 1)
                     })
-
-                # TODO: In future steps, we'll trigger transcription
-                # when buffer reaches certain size or time threshold
 
             except WebSocketDisconnect:
                 logger.info(f"Client disconnected from meeting {meeting_id}")
@@ -101,6 +115,14 @@ async def audio_websocket(meeting_id: str, websocket: WebSocket):
     except Exception as e:
         logger.error(f"Unexpected error in audio websocket for meeting {meeting_id}: {e}")
     finally:
+        # Finalize VAD processing - get any remaining audio
+        remaining_audio = await vad_processor.finalize_meeting(meeting_id)
+        if remaining_audio:
+            logger.info(
+                f"Meeting {meeting_id}: Final audio chunk available ({len(remaining_audio)} bytes)"
+            )
+            # TODO: In Step 6, send to transcription service
+
         # Clean up connection
         manager.disconnect(meeting_id, websocket)
 
@@ -134,6 +156,7 @@ async def get_audio_stats(meeting_id: str):
     metadata = manager.get_metadata(meeting_id)
     buffer_size = manager.get_buffer_size(meeting_id)
     connection_count = manager.get_connection_count(meeting_id)
+    vad_stats = vad_processor.get_statistics(meeting_id)
 
     return {
         "meeting_id": meeting_id,
@@ -143,6 +166,12 @@ async def get_audio_stats(meeting_id: str):
         "chunk_count": metadata.get("chunk_count", 0),
         "total_bytes_received": metadata.get("total_bytes", 0),
         "connection_time": metadata.get("connection_time"),
+        "vad": {
+            "processed_chunks": vad_stats.get("chunk_count", 0),
+            "total_duration_seconds": round(vad_stats.get("total_duration_seconds", 0), 1),
+            "current_buffer_duration": round(vad_stats.get("current_buffer_duration", 0), 1),
+            "current_buffer_size": vad_stats.get("current_buffer_size", 0),
+        }
     }
 
 
