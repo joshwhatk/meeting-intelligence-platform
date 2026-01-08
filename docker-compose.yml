@@ -1,0 +1,72 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: meeting-intelligence-backend
+    ports:
+      - "8000:8000"
+    volumes:
+      # Mount source code for hot-reload development
+      - ./backend:/app
+      # Mount data directory for SQLite persistence
+      - ./data:/app/data
+      # Exclude Python cache from host
+      - /app/__pycache__
+      - /app/.venv
+    env_file:
+      - .env
+    environment:
+      - BACKEND_HOST=0.0.0.0
+      - BACKEND_PORT=8000
+      - DATABASE_URL=sqlite:///./data/meeting.db
+      - PYTHONUNBUFFERED=1
+      - PYTHONDONTWRITEBYTECODE=1
+    command: poetry run uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+    networks:
+      - meeting-intelligence
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: meeting-intelligence-frontend
+    ports:
+      - "3000:3000"
+    volumes:
+      # Mount source code for hot-reload development
+      - ./frontend:/app
+      # Exclude node_modules and build artifacts from host
+      - /app/node_modules
+      - /app/dist
+    env_file:
+      - .env
+    environment:
+      - VITE_API_URL=http://localhost:8000
+      - VITE_WS_URL=ws://localhost:8000
+    command: npm run dev -- --host 0.0.0.0
+    networks:
+      - meeting-intelligence
+    depends_on:
+      - backend
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 60s
+
+networks:
+  meeting-intelligence:
+    driver: bridge
+
+volumes:
+  # Named volume for data persistence (alternative to bind mount)
+  meeting-data:
+    driver: local
