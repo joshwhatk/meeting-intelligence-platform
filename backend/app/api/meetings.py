@@ -75,26 +75,28 @@ async def list_meetings(
     return list(meetings)
 
 
-@router.get("/{meeting_id}", response_model=MeetingResponse)
+@router.get("/{meeting_id}", response_model=MeetingDetailResponse)
 async def get_meeting(
     meeting_id: str,
     db: AsyncSession = Depends(get_db),
 ) -> Meeting:
     """
-    Get a specific meeting by ID.
+    Get a specific meeting by ID with transcript segments.
 
     Args:
         meeting_id: Meeting UUID
         db: Database session
 
     Returns:
-        Meeting details
+        Meeting details with transcript segments
 
     Raises:
         HTTPException: If meeting not found
     """
     result = await db.execute(
-        select(Meeting).where(Meeting.id == meeting_id)
+        select(Meeting)
+        .where(Meeting.id == meeting_id)
+        .options(selectinload(Meeting.segments))
     )
     meeting = result.scalar_one_or_none()
 

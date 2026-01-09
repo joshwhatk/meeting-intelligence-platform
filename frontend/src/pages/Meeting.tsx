@@ -1,19 +1,94 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { meetingApi } from '@/lib/api';
-import type { MeetingDetail, Summary, ActionItem, Decision } from '@/lib/types';
-import { ArrowLeft, Calendar, Clock, Users } from 'lucide-react';
+import { useMeetingSSE } from '@/hooks/useMeetingSSE';
+import type {
+  MeetingDetail,
+  Summary,
+  ActionItem,
+  Decision,
+  TranscriptSegment,
+} from '@/lib/types';
+import { ArrowLeft, Calendar, Clock, Users, Wifi, WifiOff } from 'lucide-react';
+import RecordingControls from '@/components/RecordingControls';
 
 export default function Meeting() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
 
   const [meeting, setMeeting] = useState<MeetingDetail | null>(null);
+  const [transcripts, setTranscripts] = useState<TranscriptSegment[]>([]);
   const [summaries, setSummaries] = useState<Summary[]>([]);
   const [actions, setActions] = useState<ActionItem[]>([]);
   const [decisions, setDecisions] = useState<Decision[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  // Real-time updates via SSE
+  const sse = useMeetingSSE({
+    meetingId: id || '',
+    onTranscript: (data) => {
+      console.log('New transcript:', data);
+      // Add new transcript to the list
+      const newTranscript: TranscriptSegment = {
+        id: `temp-${Date.now()}`,
+        meeting_id: id || '',
+        chunk_index: data.chunk_index,
+        text: data.text,
+        start_time: 0,
+        end_time: 0,
+        language: data.language || 'en',
+        created_at: Date.now() / 1000,
+      };
+      setTranscripts((prev) => [...prev, newTranscript]);
+    },
+    onSummary: (data) => {
+      console.log('New summary:', data);
+      // Update summary with latest version
+      const newSummary: Summary = {
+        id: `temp-${Date.now()}`,
+        meeting_id: id || '',
+        version: data.version,
+        bullets: data.bullets,
+        source_segment_ids: [],
+        created_at: Date.now() / 1000,
+      };
+      setSummaries((prev) => {
+        const filtered = prev.filter((s) => s.version !== data.version);
+        return [...filtered, newSummary];
+      });
+    },
+    onActionItem: (data) => {
+      console.log('New action item:', data);
+      // Add new action item
+      const newAction: ActionItem = {
+        id: data.id || `temp-${Date.now()}`,
+        meeting_id: id || '',
+        description: data.description,
+        owner: data.owner,
+        due_date: data.due_date,
+        status: data.status,
+        confidence: data.confidence,
+        source_segment_ids: data.source_segment_ids,
+        created_at: Date.now() / 1000,
+      };
+      setActions((prev) => [...prev, newAction]);
+    },
+    onDecision: (data) => {
+      console.log('New decision:', data);
+      // Add new decision
+      const newDecision: Decision = {
+        id: data.id || `temp-${Date.now()}`,
+        meeting_id: id || '',
+        description: data.description,
+        confidence: data.confidence,
+        source_segment_ids: data.source_segment_ids,
+        created_at: Date.now() / 1000,
+      };
+      setDecisions((prev) => [...prev, newDecision]);
+    },
+    autoConnect: !!id,
+  });
 
   useEffect(() => {
     if (id) {
@@ -32,9 +107,10 @@ export default function Meeting() {
       ]);
 
       setMeeting(meetingData);
-      setSummaries(summaryData);
-      setActions(actionsData);
-      setDecisions(decisionsData);
+      setTranscripts(meetingData.transcript_segments || []);
+      setSummaries(summaryData || []);
+      setActions(actionsData || []);
+      setDecisions(decisionsData || []);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load meeting');
     } finally {
@@ -72,9 +148,7 @@ export default function Meeting() {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <div className="text-center">
-          <h2 className="text-2xl font-bold text-gray-900 mb-2">
-            Meeting Not Found
-          </h2>
+          <h2 className="text-2xl font-bold text-gray-900 mb-2">Meeting Not Found</h2>
           <p className="text-gray-600 mb-6">{error || 'This meeting does not exist'}</p>
           <button onClick={() => navigate('/')} className="btn-primary">
             Back to Home
@@ -122,6 +196,24 @@ export default function Meeting() {
                 >
                   {meeting.status === 'in_progress' ? 'In Progress' : 'Completed'}
                 </span>
+                {/* SSE Connection Status */}
+                <div
+                  className={`flex items-center gap-2 ${
+                    sse.isConnected ? 'text-green-600' : 'text-gray-400'
+                  }`}
+                >
+                  {sse.isConnected ? (
+                    <>
+                      <Wifi className="w-4 h-4" />
+                      <span className="text-xs">Live</span>
+                    </>
+                  ) : (
+                    <>
+                      <WifiOff className="w-4 h-4" />
+                      <span className="text-xs">Offline</span>
+                    </>
+                  )}
+                </div>
               </div>
             </div>
           </div>
@@ -131,18 +223,39 @@ export default function Meeting() {
       {/* Main Content */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left Column - Transcript */}
+          {/* Left Column - Recording & Transcript */}
           <div className="lg:col-span-2 space-y-6">
+            {/* Recording Controls */}
+            {meeting.status === 'in_progress' && (
+              <RecordingControls
+                meetingId={meeting.id}
+                onRecordingStart={() => console.log('Recording started')}
+                onRecordingStop={() => console.log('Recording stopped')}
+                onError={(error) => console.error('Recording error:', error)}
+              />
+            )}
+
+            {/* Transcript */}
             <div className="card">
-              <h2 className="text-xl font-bold text-gray-900 mb-4">Transcript</h2>
-              {meeting.transcript_segments.length === 0 ? (
+              <h2 className="text-xl font-bold text-gray-900 mb-4">
+                Transcript
+                {transcripts.length > 0 && (
+                  <span className="ml-2 text-sm font-normal text-gray-500">
+                    ({transcripts.length} segments)
+                  </span>
+                )}
+              </h2>
+              {transcripts.length === 0 ? (
                 <p className="text-gray-500 text-center py-8">
                   No transcripts yet. Start recording to see live transcription.
                 </p>
               ) : (
-                <div className="space-y-4">
-                  {meeting.transcript_segments.map((segment) => (
-                    <div key={segment.id} className="pb-4 border-b border-gray-200 last:border-0">
+                <div className="space-y-4 max-h-[600px] overflow-y-auto">
+                  {transcripts.map((segment, index) => (
+                    <div
+                      key={segment.id || index}
+                      className="pb-4 border-b border-gray-200 last:border-0"
+                    >
                       <div className="flex items-center gap-2 text-xs text-gray-500 mb-1">
                         <span>Chunk {segment.chunk_index + 1}</span>
                         <span>•</span>
@@ -184,15 +297,23 @@ export default function Meeting() {
 
             {/* Action Items */}
             <div className="card">
-              <h2 className="text-lg font-bold text-gray-900 mb-3">Action Items</h2>
+              <h2 className="text-lg font-bold text-gray-900 mb-3">
+                Action Items
+                {actions.length > 0 && (
+                  <span className="ml-2 text-sm font-normal text-gray-500">
+                    ({actions.length})
+                  </span>
+                )}
+              </h2>
               {actions.length === 0 ? (
-                <p className="text-gray-500 text-sm">
-                  No action items extracted yet.
-                </p>
+                <p className="text-gray-500 text-sm">No action items extracted yet.</p>
               ) : (
-                <ul className="space-y-3">
-                  {actions.map((action) => (
-                    <li key={action.id} className="pb-3 border-b border-gray-200 last:border-0">
+                <ul className="space-y-3 max-h-[300px] overflow-y-auto">
+                  {actions.map((action, index) => (
+                    <li
+                      key={action.id || index}
+                      className="pb-3 border-b border-gray-200 last:border-0"
+                    >
                       <p className="text-sm text-gray-900">{action.description}</p>
                       {action.owner && (
                         <div className="mt-1 flex items-center gap-2 text-xs text-gray-500">
@@ -214,15 +335,23 @@ export default function Meeting() {
 
             {/* Decisions */}
             <div className="card">
-              <h2 className="text-lg font-bold text-gray-900 mb-3">Decisions</h2>
+              <h2 className="text-lg font-bold text-gray-900 mb-3">
+                Decisions
+                {decisions.length > 0 && (
+                  <span className="ml-2 text-sm font-normal text-gray-500">
+                    ({decisions.length})
+                  </span>
+                )}
+              </h2>
               {decisions.length === 0 ? (
-                <p className="text-gray-500 text-sm">
-                  No decisions extracted yet.
-                </p>
+                <p className="text-gray-500 text-sm">No decisions extracted yet.</p>
               ) : (
-                <ul className="space-y-3">
-                  {decisions.map((decision) => (
-                    <li key={decision.id} className="pb-3 border-b border-gray-200 last:border-0">
+                <ul className="space-y-3 max-h-[300px] overflow-y-auto">
+                  {decisions.map((decision, index) => (
+                    <li
+                      key={decision.id || index}
+                      className="pb-3 border-b border-gray-200 last:border-0"
+                    >
                       <p className="text-sm text-gray-900">{decision.description}</p>
                       <div className="mt-1 text-xs text-gray-500">
                         Confidence: {(decision.confidence * 100).toFixed(0)}%
