@@ -54,13 +54,17 @@ export default function RecordingControls({
   const { state: recorderState, controls: recorderControls, mediaStream } = useAudioRecorder({
     onAudioData: async (audioBlob) => {
       // Stream audio data to backend via WebSocket
-      if (wsState.isConnected) {
+      const connected = wsControls.isConnected();
+      console.log(`Audio data available: ${audioBlob.size} bytes, WS connected: ${connected}`);
+      if (connected) {
         try {
           await wsControls.sendAudio(audioBlob);
           console.log(`Sent ${audioBlob.size} bytes`);
         } catch (error) {
           console.error('Failed to send audio:', error);
         }
+      } else {
+        console.warn('WebSocket not connected, audio chunk not sent');
       }
     },
     onError: (error) => {
@@ -120,7 +124,7 @@ export default function RecordingControls({
   async function handlePauseResume() {
     if (recorderState.isPaused) {
       // Reconnect WebSocket if needed
-      if (!wsState.isConnected) {
+      if (!wsControls.isConnected()) {
         try {
           await wsControls.connect();
         } catch (error) {

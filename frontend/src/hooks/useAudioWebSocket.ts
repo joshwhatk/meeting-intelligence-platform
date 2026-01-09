@@ -12,6 +12,7 @@ export interface AudioWebSocketControls {
   connect: () => Promise<void>;
   disconnect: () => void;
   sendAudio: (audioBlob: Blob) => Promise<void>;
+  isConnected: () => boolean;
 }
 
 export interface UseAudioWebSocketOptions {
@@ -52,6 +53,7 @@ export function useAudioWebSocket(
 
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<number | null>(null);
+  const isConnectedRef = useRef<boolean>(false);
 
   /**
    * Connect to WebSocket
@@ -85,6 +87,7 @@ export function useAudioWebSocket(
         ws.onopen = () => {
           clearTimeout(connectionTimeout);
           console.log('WebSocket connected');
+          isConnectedRef.current = true;
           setState((prev) => ({
             ...prev,
             isConnected: true,
@@ -131,6 +134,7 @@ export function useAudioWebSocket(
         ws.onclose = (event) => {
           clearTimeout(connectionTimeout);
           console.log('WebSocket closed:', event.code, event.reason);
+          isConnectedRef.current = false;
           setState((prev) => ({
             ...prev,
             isConnected: false,
@@ -183,6 +187,7 @@ export function useAudioWebSocket(
       wsRef.current = null;
     }
 
+    isConnectedRef.current = false;
     setState((prev) => ({
       ...prev,
       isConnected: false,
@@ -237,12 +242,20 @@ export function useAudioWebSocket(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoConnect]);
 
+  /**
+   * Check if WebSocket is connected (using ref for immediate value)
+   */
+  const isConnected = useCallback(() => {
+    return isConnectedRef.current && wsRef.current?.readyState === WebSocket.OPEN;
+  }, []);
+
   return {
     state,
     controls: {
       connect,
       disconnect,
       sendAudio,
+      isConnected,
     },
   };
 }
