@@ -1,18 +1,117 @@
 """Audio streaming WebSocket endpoint."""
 
+import asyncio
 import logging
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, status
-from sqlalchemy import select
+import uuid
+from datetime import datetime
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect, HTTPException, status, Depends
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.services.connection_manager import manager
 from app.services.vad import vad_processor
-from app.models.database import get_db
-from app.models.schemas import Meeting
+from app.services.transcription import transcription_service
+from app.models.database import get_db, AsyncSessionLocal
+from app.models.schemas import Meeting, TranscriptSegment
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["Audio"])
+
+
+async def process_transcription(
+    meeting_id: str,
+    chunk_data: bytes,
+    chunk_index: int,
+    audio_format: str = "webm"
+) -> None:
+    """
+    Process audio chunk through transcription service and store in database.
+
+    This runs as a background task to avoid blocking the WebSocket.
+
+    Args:
+        meeting_id: Meeting UUID
+        chunk_data: Binary audio data
+        chunk_index: Index of this chunk in the meeting
+        audio_format: Audio format (webm, wav, etc.)
+    """
+    try:
+        logger.info(
+            f"Starting transcription for meeting {meeting_id}, chunk {chunk_index} "
+            f"({len(chunk_data)} bytes)"
+        )
+
+        # Transcribe the audio chunk
+        result = await transcription_service.transcribe_chunk(
+            chunk_data=chunk_data,
+            chunk_index=chunk_index,
+            meeting_id=meeting_id,
+            audio_format=audio_format
+        )
+
+        # Store transcript segments in database
+        async with AsyncSessionLocal() as session:
+            try:
+                # Update meeting status to in_progress if not already
+                stmt = update(Meeting).where(
+                    Meeting.id == meeting_id,
+                    Meeting.status != "completed"
+                ).values(
+                    status="in_progress",
+                    started_at=datetime.utcnow().timestamp()
+                )
+                await session.execute(stmt)
+
+                # Store each transcript segment
+                for segment in result.get("segments", []):
+                    transcript_segment = TranscriptSegment(
+                        id=str(uuid.uuid4()),
+                        meeting_id=meeting_id,
+                        chunk_index=chunk_index,
+                        text=segment.get("text", "").strip(),
+                        start_time=segment.get("start", 0.0),
+                        end_time=segment.get("end", 0.0),
+                        speaker_id=None,  # Speaker diarization in future
+                        edited=False
+                    )
+                    session.add(transcript_segment)
+
+                # If no segments, store the full text as one segment
+                if not result.get("segments") and result.get("text"):
+                    transcript_segment = TranscriptSegment(
+                        id=str(uuid.uuid4()),
+                        meeting_id=meeting_id,
+                        chunk_index=chunk_index,
+                        text=result["text"].strip(),
+                        start_time=0.0,
+                        end_time=result.get("duration", 0.0),
+                        speaker_id=None,
+                        edited=False
+                    )
+                    session.add(transcript_segment)
+
+                await session.commit()
+
+                segment_count = len(result.get("segments", [])) or (1 if result.get("text") else 0)
+                logger.info(
+                    f"Transcription stored for meeting {meeting_id}, chunk {chunk_index}: "
+                    f"{segment_count} segment(s), \"{result.get('text', '')[:100]}...\""
+                )
+
+            except Exception as db_error:
+                await session.rollback()
+                logger.error(
+                    f"Database error storing transcription for meeting {meeting_id}, "
+                    f"chunk {chunk_index}: {db_error}"
+                )
+                raise
+
+    except Exception as e:
+        logger.error(
+            f"Failed to transcribe meeting {meeting_id}, chunk {chunk_index}: {e}"
+        )
+        # Don't raise - we don't want to crash the WebSocket connection
 
 
 @router.websocket("/ws/audio/{meeting_id}")
