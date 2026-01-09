@@ -35,7 +35,7 @@ services:
   frontend:
     build:
       context: ./frontend
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.dev
     container_name: meeting-intelligence-frontend
     ports:
       - "3000:3000"
@@ -45,22 +45,13 @@ services:
       # Exclude node_modules and build artifacts from host
       - /app/node_modules
       - /app/dist
-    env_file:
-      - .env
     environment:
       - VITE_API_URL=http://localhost:8000
-      - VITE_WS_URL=ws://localhost:8000
-    command: npm run dev -- --host 0.0.0.0
+      - VITE_WS_URL=localhost:8000
     networks:
       - meeting-intelligence
     depends_on:
       - backend
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:3000"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 60s
 
 networks:
   meeting-intelligence:
