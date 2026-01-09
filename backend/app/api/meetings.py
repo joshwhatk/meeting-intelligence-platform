@@ -1,7 +1,7 @@
 """Meeting CRUD endpoints."""
 
 from datetime import datetime
-from typing import List
+from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,7 +16,7 @@ from app.models.schemas import (
     MeetingDetailResponse,
 )
 
-router = APIRouter(prefix="/meetings", tags=["Meetings"])
+router = APIRouter(tags=["Meetings"])
 
 
 @router.post("", response_model=MeetingResponse, status_code=status.HTTP_201_CREATED)
@@ -259,3 +259,149 @@ async def get_meeting_transcript(
     segments = result.scalars().all()
 
     return list(segments)
+
+
+@router.get("/{meeting_id}/summary")
+async def get_meeting_summary(
+    meeting_id: str,
+    version: Optional[int] = None,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get meeting summary (latest version or specific version).
+
+    Args:
+        meeting_id: Meeting UUID
+        version: Optional specific version to retrieve (default: latest)
+        db: Database session
+
+    Returns:
+        Summary object with bullets and metadata
+
+    Raises:
+        HTTPException: If meeting or summary not found
+    """
+    from app.models.schemas import Summary
+
+    # First check if meeting exists
+    result = await db.execute(
+        select(Meeting).where(Meeting.id == meeting_id)
+    )
+    meeting = result.scalar_one_or_none()
+
+    if not meeting:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Meeting with id {meeting_id} not found",
+        )
+
+    # Get summary (latest or specific version)
+    query = select(Summary).where(Summary.meeting_id == meeting_id)
+
+    if version is not None:
+        query = query.where(Summary.version == version)
+    else:
+        query = query.order_by(Summary.version.desc())
+
+    result = await db.execute(query)
+    summary = result.scalar_one_or_none()
+
+    if not summary:
+        if version is not None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Summary version {version} not found for meeting {meeting_id}",
+            )
+        else:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"No summary available for meeting {meeting_id}",
+            )
+
+    return summary
+
+
+@router.get("/{meeting_id}/actions")
+async def get_meeting_action_items(
+    meeting_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get all action items for a meeting.
+
+    Args:
+        meeting_id: Meeting UUID
+        db: Database session
+
+    Returns:
+        List of action items
+
+    Raises:
+        HTTPException: If meeting not found
+    """
+    from app.models.schemas import ActionItem
+
+    # First check if meeting exists
+    result = await db.execute(
+        select(Meeting).where(Meeting.id == meeting_id)
+    )
+    meeting = result.scalar_one_or_none()
+
+    if not meeting:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Meeting with id {meeting_id} not found",
+        )
+
+    # Get all action items for this meeting
+    result = await db.execute(
+        select(ActionItem)
+        .where(ActionItem.meeting_id == meeting_id)
+        .order_by(ActionItem.created_at)
+    )
+    action_items = result.scalars().all()
+
+    return list(action_items)
+
+
+@router.get("/{meeting_id}/decisions")
+async def get_meeting_decisions(
+    meeting_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get all decisions for a meeting.
+
+    Args:
+        meeting_id: Meeting UUID
+        db: Database session
+
+    Returns:
+        List of decisions
+
+    Raises:
+        HTTPException: If meeting not found
+    """
+    from app.models.schemas import Decision
+
+    # First check if meeting exists
+    result = await db.execute(
+        select(Meeting).where(Meeting.id == meeting_id)
+    )
+    meeting = result.scalar_one_or_none()
+
+    if not meeting:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Meeting with id {meeting_id} not found",
+        )
+
+    # Get all decisions for this meeting
+    result = await db.execute(
+        select(Decision)
+        .where(Decision.meeting_id == meeting_id)
+        .order_by(Decision.created_at)
+    )
+    decisions = result.scalars().all()
+
+    return list(decisions)
