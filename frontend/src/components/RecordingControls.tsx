@@ -86,10 +86,8 @@ export default function RecordingControls({
     try {
       // Connect WebSocket first
       setWsConnecting(true);
-      wsControls.connect();
-
-      // Wait a bit for WebSocket to connect
-      await new Promise((resolve) => setTimeout(resolve, 500));
+      await wsControls.connect();
+      setWsConnecting(false);
 
       // Start recording
       await recorderControls.startRecording();
@@ -100,6 +98,7 @@ export default function RecordingControls({
     } catch (error) {
       console.error('Failed to start recording:', error);
       setWsConnecting(false);
+      wsControls.disconnect();
 
       if (onError && error instanceof Error) {
         onError(error);
@@ -112,13 +111,26 @@ export default function RecordingControls({
    */
   function handleStopRecording() {
     recorderControls.stopRecording();
+    // WebSocket will be disconnected by onRecordingComplete callback
   }
 
   /**
    * Pause/Resume recording
    */
-  function handlePauseResume() {
+  async function handlePauseResume() {
     if (recorderState.isPaused) {
+      // Reconnect WebSocket if needed
+      if (!wsState.isConnected) {
+        try {
+          await wsControls.connect();
+        } catch (error) {
+          console.error('Failed to reconnect WebSocket:', error);
+          if (onError && error instanceof Error) {
+            onError(error);
+          }
+          return;
+        }
+      }
       recorderControls.resumeRecording();
     } else {
       recorderControls.pauseRecording();
@@ -225,7 +237,7 @@ export default function RecordingControls({
           </div>
         )}
 
-        {wsState.error && (
+        {wsState.error && recorderState.isRecording && (
           <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-red-700">
             WebSocket: {wsState.error}
           </div>

@@ -9,7 +9,7 @@ export interface AudioWebSocketState {
 }
 
 export interface AudioWebSocketControls {
-  connect: () => void;
+  connect: () => Promise<void>;
   disconnect: () => void;
   sendAudio: (audioBlob: Blob) => Promise<void>;
 }
@@ -56,95 +56,115 @@ export function useAudioWebSocket(
   /**
    * Connect to WebSocket
    */
-  const connect = useCallback(() => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      console.log('WebSocket already connected');
-      return;
-    }
+  const connect = useCallback((): Promise<void> => {
+    return new Promise((resolve, reject) => {
+      if (wsRef.current?.readyState === WebSocket.OPEN) {
+        console.log('WebSocket already connected');
+        resolve();
+        return;
+      }
 
-    try {
-      const wsUrl = getAudioWebSocketUrl(meetingId);
-      console.log('Connecting to WebSocket:', wsUrl);
+      try {
+        const wsUrl = getAudioWebSocketUrl(meetingId);
+        console.log('Connecting to WebSocket:', wsUrl);
 
-      const ws = new WebSocket(wsUrl);
-      wsRef.current = ws;
+        const ws = new WebSocket(wsUrl);
+        wsRef.current = ws;
 
-      // Set binary type for audio data
-      ws.binaryType = 'arraybuffer';
+        // Set binary type for audio data
+        ws.binaryType = 'arraybuffer';
 
-      ws.onopen = () => {
-        console.log('WebSocket connected');
-        setState((prev) => ({
-          ...prev,
-          isConnected: true,
-          error: null,
-        }));
-
-        if (onConnect) {
-          onConnect();
-        }
-      };
-
-      ws.onmessage = (event) => {
-        // Handle messages from server (acknowledgments, errors, etc.)
-        try {
-          const data = JSON.parse(event.data);
-          console.log('WebSocket message:', data);
-
-          if (onMessage) {
-            onMessage(data);
+        // Connection timeout
+        const connectionTimeout = setTimeout(() => {
+          if (ws.readyState !== WebSocket.OPEN) {
+            ws.close();
+            reject(new Error('WebSocket connection timeout'));
           }
-        } catch (error) {
-          console.error('Failed to parse WebSocket message:', error);
-        }
-      };
+        }, 10000); // 10 second timeout
 
-      ws.onerror = (event) => {
-        console.error('WebSocket error:', event);
-        const error = new Error('WebSocket connection error');
+        ws.onopen = () => {
+          clearTimeout(connectionTimeout);
+          console.log('WebSocket connected');
+          setState((prev) => ({
+            ...prev,
+            isConnected: true,
+            error: null,
+          }));
+
+          if (onConnect) {
+            onConnect();
+          }
+
+          resolve();
+        };
+
+        ws.onmessage = (event) => {
+          // Handle messages from server (acknowledgments, errors, etc.)
+          try {
+            const data = JSON.parse(event.data);
+            console.log('WebSocket message:', data);
+
+            if (onMessage) {
+              onMessage(data);
+            }
+          } catch (error) {
+            console.error('Failed to parse WebSocket message:', error);
+          }
+        };
+
+        ws.onerror = (event) => {
+          clearTimeout(connectionTimeout);
+          console.error('WebSocket error:', event);
+          const error = new Error('WebSocket connection error');
+          setState((prev) => ({
+            ...prev,
+            error: error.message,
+          }));
+
+          if (onError) {
+            onError(error);
+          }
+
+          reject(error);
+        };
+
+        ws.onclose = (event) => {
+          clearTimeout(connectionTimeout);
+          console.log('WebSocket closed:', event.code, event.reason);
+          setState((prev) => ({
+            ...prev,
+            isConnected: false,
+          }));
+
+          wsRef.current = null;
+
+          if (onDisconnect) {
+            onDisconnect();
+          }
+
+          // Don't auto-reconnect on normal closure
+          if (event.code !== 1000 && event.code !== 1001) {
+            console.log('WebSocket closed abnormally, attempting reconnect in 3s...');
+            reconnectTimeoutRef.current = window.setTimeout(() => {
+              connect();
+            }, 3000);
+          }
+        };
+      } catch (error) {
+        const err = error instanceof Error ? error : new Error('Failed to connect WebSocket');
+        console.error('WebSocket connection error:', err);
         setState((prev) => ({
           ...prev,
-          error: error.message,
+          error: err.message,
         }));
 
         if (onError) {
-          onError(error);
-        }
-      };
-
-      ws.onclose = (event) => {
-        console.log('WebSocket closed:', event.code, event.reason);
-        setState((prev) => ({
-          ...prev,
-          isConnected: false,
-        }));
-
-        wsRef.current = null;
-
-        if (onDisconnect) {
-          onDisconnect();
+          onError(err);
         }
 
-        // Don't auto-reconnect on normal closure
-        if (event.code !== 1000 && event.code !== 1001) {
-          console.log('WebSocket closed abnormally, attempting reconnect in 3s...');
-          reconnectTimeoutRef.current = window.setTimeout(() => {
-            connect();
-          }, 3000);
-        }
-      };
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error('Failed to connect WebSocket');
-      console.error('WebSocket connection error:', err);
-      setState((prev) => ({
-        ...prev,
-        error: err.message,
-      }));
-
-      if (onError) {
-        onError(err);
+        reject(err);
       }
-    }
+    });
   }, [meetingId, onConnect, onDisconnect, onError, onMessage]);
 
   /**
@@ -205,14 +225,17 @@ export function useAudioWebSocket(
   // Auto-connect on mount if enabled
   useEffect(() => {
     if (autoConnect) {
-      connect();
+      connect().catch((error) => {
+        console.error('Auto-connect failed:', error);
+      });
     }
 
     // Cleanup on unmount
     return () => {
       disconnect();
     };
-  }, [autoConnect, connect, disconnect]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoConnect]);
 
   return {
     state,
