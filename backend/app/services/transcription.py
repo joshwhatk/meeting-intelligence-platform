@@ -126,10 +126,10 @@ class TranscriptionService:
             if hasattr(response, "segments") and response.segments:
                 result["segments"] = [
                     {
-                        "id": segment.get("id", idx),
-                        "text": segment.get("text", ""),
-                        "start": segment.get("start", 0.0),
-                        "end": segment.get("end", 0.0),
+                        "id": getattr(segment, "id", idx),
+                        "text": getattr(segment, "text", ""),
+                        "start": getattr(segment, "start", 0.0),
+                        "end": getattr(segment, "end", 0.0),
                     }
                     for idx, segment in enumerate(response.segments)
                 ]
