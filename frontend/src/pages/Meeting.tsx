@@ -54,7 +54,9 @@ export default function Meeting() {
         created_at: Date.now() / 1000,
       };
       setSummaries((prev) => {
-        const filtered = prev.filter((s) => s.version !== data.version);
+        // Ensure prev is always an array
+        const prevArray = Array.isArray(prev) ? prev : [];
+        const filtered = prevArray.filter((s) => s.version !== data.version);
         return [...filtered, newSummary];
       });
     },
@@ -108,7 +110,8 @@ export default function Meeting() {
 
       setMeeting(meetingData);
       setTranscripts(meetingData.segments || []);
-      setSummaries(summaryData || []);
+      // Backend returns single summary object, wrap in array
+      setSummaries(summaryData ? [summaryData] : []);
       setActions(actionsData || []);
       setDecisions(decisionsData || []);
     } catch (err) {

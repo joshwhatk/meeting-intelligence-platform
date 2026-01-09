@@ -308,7 +308,7 @@ async def get_meeting_summary(
     if version is not None:
         query = query.where(Summary.version == version)
     else:
-        query = query.order_by(Summary.version.desc())
+        query = query.order_by(Summary.version.desc()).limit(1)
 
     result = await db.execute(query)
     summary = result.scalar_one_or_none()

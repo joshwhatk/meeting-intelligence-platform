@@ -169,6 +169,7 @@ async def _update_summary(session: AsyncSession, meeting_id: str) -> None:
             select(Summary)
             .where(Summary.meeting_id == meeting_id)
             .order_by(Summary.version.desc())
+            .limit(1)
         )
         current_summary_obj = summary_result.scalar_one_or_none()
         current_bullets = current_summary_obj.bullets if current_summary_obj else None
@@ -371,37 +372,25 @@ async def audio_websocket(meeting_id: str, websocket: WebSocket):
                 # Add to connection manager buffer
                 manager.add_audio_chunk(meeting_id, audio_data)
 
-                # Process through VAD to get complete chunks
-                complete_chunks = await vad_processor.process_chunk(meeting_id, audio_data)
+                # Get chunk count from metadata
+                metadata = manager.get_metadata(meeting_id)
+                chunk_index = metadata.get("chunk_count", 0)
 
-                # If we have complete chunks ready, transcribe them
-                if complete_chunks:
-                    vad_stats = vad_processor.get_statistics(meeting_id)
-                    chunk_index = vad_stats.get("chunk_count", 0)
+                # Send each chunk directly to transcription
+                # This avoids format corruption from raw byte concatenation
+                logger.info(
+                    f"Meeting {meeting_id}: Transcribing chunk {chunk_index} ({len(audio_data)} bytes)"
+                )
 
-                    logger.info(
-                        f"Meeting {meeting_id}: {len(complete_chunks)} audio chunk(s) ready for transcription"
+                # Spawn transcription task in background (non-blocking)
+                asyncio.create_task(
+                    process_transcription(
+                        meeting_id=meeting_id,
+                        chunk_data=audio_data,
+                        chunk_index=chunk_index,
+                        audio_format="ogg"  # Ogg/Opus format from frontend
                     )
-
-                    # Spawn transcription tasks in background (non-blocking)
-                    for i, chunk_data in enumerate(complete_chunks):
-                        # Calculate correct chunk index for this chunk
-                        current_chunk_index = chunk_index - len(complete_chunks) + i + 1
-
-                        # Spawn as background task
-                        asyncio.create_task(
-                            process_transcription(
-                                meeting_id=meeting_id,
-                                chunk_data=chunk_data,
-                                chunk_index=current_chunk_index,
-                                audio_format="webm"
-                            )
-                        )
-
-                        logger.debug(
-                            f"Spawned transcription task for meeting {meeting_id}, "
-                            f"chunk {current_chunk_index}"
-                        )
+                )
 
                 # Log every 10th chunk to avoid log spam
                 metadata = manager.get_metadata(meeting_id)

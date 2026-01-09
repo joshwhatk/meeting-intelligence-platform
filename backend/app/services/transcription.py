@@ -14,6 +14,7 @@ from tenacity import (
 import httpx
 
 from app.config import settings
+from app.services.audio_utils import converter
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +96,39 @@ class TranscriptionService:
         self.stats["total_transcriptions"] += 1
 
         try:
+            # Convert audio to WAV for better compatibility
+            # MediaRecorder produces fragments that OpenAI sometimes rejects
+            if audio_format in ["ogg", "webm"]:
+                try:
+                    logger.debug(f"Converting {audio_format} to WAV: {len(audio_data)} bytes")
+                    # Use pydub to convert - it handles fragments better
+                    from io import BytesIO as TempIO
+                    from pydub import AudioSegment
+
+                    audio_io = TempIO(audio_data)
+                    audio = AudioSegment.from_file(audio_io, format=audio_format)
+
+                    # Export as WAV
+                    wav_io = TempIO()
+                    audio.export(wav_io, format="wav")
+                    audio_data = wav_io.getvalue()
+                    audio_format = "wav"
+
+                    logger.debug(f"Converted to WAV: {len(audio_data)} bytes")
+                except Exception as conv_error:
+                    # If conversion fails, the chunk is probably too fragmented
+                    logger.warning(
+                        f"Failed to convert {audio_format} to WAV: {conv_error}. "
+                        f"Chunk may be fragmented. Skipping transcription."
+                    )
+                    # Return empty result instead of failing
+                    return {
+                        "text": "",
+                        "segments": [],
+                        "duration": 0.0,
+                        "language": language or "unknown",
+                    }
+
             # Prepare audio file for API
             # OpenAI API expects a file-like object with a name attribute
             audio_file = BytesIO(audio_data)

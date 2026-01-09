@@ -80,6 +80,7 @@ export default function RecordingControls({
         onRecordingStop();
       }
     },
+    mimeType: 'audio/ogg; codecs=opus', // Ogg/Opus format - better for streaming
     timeslice: 1000, // Send audio chunks every 1 second
   });
 
