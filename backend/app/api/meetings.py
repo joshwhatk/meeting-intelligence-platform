@@ -96,7 +96,12 @@ async def get_meeting(
     result = await db.execute(
         select(Meeting)
         .where(Meeting.id == meeting_id)
-        .options(selectinload(Meeting.segments))
+        .options(
+            selectinload(Meeting.segments),
+            selectinload(Meeting.summaries),
+            selectinload(Meeting.action_items),
+            selectinload(Meeting.decisions),
+        )
     )
     meeting = result.scalar_one_or_none()
 

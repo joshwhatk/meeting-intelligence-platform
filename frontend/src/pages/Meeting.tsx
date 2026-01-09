@@ -107,7 +107,7 @@ export default function Meeting() {
       ]);
 
       setMeeting(meetingData);
-      setTranscripts(meetingData.transcript_segments || []);
+      setTranscripts(meetingData.segments || []);
       setSummaries(summaryData || []);
       setActions(actionsData || []);
       setDecisions(decisionsData || []);
